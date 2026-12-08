@@ -40,3 +40,4 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+record.json
