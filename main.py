@@ -8,9 +8,10 @@ from PyQt5.QtWidgets import (
     QShortcut, QCheckBox, QFileDialog, QMessageBox
 )
 from PyQt5.QtCore import QTimer, QElapsedTimer, Qt
-from PyQt5.QtGui import QFont, QFontDatabase, QKeySequence
+from PyQt5.QtGui import QFont, QFontDatabase, QKeySequence, QColor
 
 from weather import WeatherWorker, CITIES
+from theme import get_theme_styles
 from lap_extras import play_beep, format_ms, calculate_lap_stats
 from pixel_classroom import PixelClassroom
 from portrait_screen import PortraitScreen
@@ -31,6 +32,7 @@ class Stopwatch(QWidget):
 
         self.last_lap_ms = 0
         self.lap_records = []  # list of (lap_num, total_ms, split_ms)
+        self.is_dark = False
         self.weather_worker = None
         self.farewell_screen = None
 
@@ -38,6 +40,7 @@ class Stopwatch(QWidget):
         self.digital_font_family = self.load_digital_font()
 
         self.init_ui()
+        self.apply_theme()
         self.refresh_weather()
         self.update_button_states()
         self.setup_shortcuts()
@@ -61,7 +64,6 @@ class Stopwatch(QWidget):
     def init_ui(self):
         self.setWindowTitle("Stopwatch")
         self.setMinimumSize(836, 560)
-        self.setStyleSheet("background-color: #f5f7fa;")
 
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(18, 14, 18, 18)
@@ -71,12 +73,16 @@ class Stopwatch(QWidget):
         top_bar = QHBoxLayout()
         self.longest_label = QLabel(f"Longest Time: {self.longest_str}")
         self.longest_label.setFont(QFont("Segoe UI", 11, QFont.Bold))
-        self.longest_label.setStyleSheet("color: #1e3a5f;")
 
         self.sound_cb = QCheckBox("Sound")
         self.sound_cb.setChecked(True)
         self.sound_cb.setFont(QFont("Segoe UI", 10))
         self.sound_cb.setFocusPolicy(Qt.NoFocus)
+
+        self.dark_mode_cb = QCheckBox("Dark Mode")
+        self.dark_mode_cb.setFont(QFont("Segoe UI", 10))
+        self.dark_mode_cb.setFocusPolicy(Qt.NoFocus)
+        self.dark_mode_cb.stateChanged.connect(self.toggle_theme)
 
         self.always_on_top_cb = QCheckBox("Always on Top")
         self.always_on_top_cb.setFont(QFont("Segoe UI", 10))
@@ -86,6 +92,7 @@ class Stopwatch(QWidget):
         top_bar.addWidget(self.longest_label)
         top_bar.addStretch()
         top_bar.addWidget(self.sound_cb)
+        top_bar.addWidget(self.dark_mode_cb)
         top_bar.addWidget(self.always_on_top_cb)
         main_layout.addLayout(top_bar)
 
@@ -94,36 +101,14 @@ class Stopwatch(QWidget):
         self.city_combo = QComboBox()
         self.city_combo.addItems(list(CITIES.keys()))
         self.city_combo.setFocusPolicy(Qt.NoFocus)
-        self.city_combo.setStyleSheet("""
-            QComboBox {
-                background-color: #ffffff;
-                border: 1px solid #cbd5e1;
-                border-radius: 4px;
-                padding: 4px 10px;
-                font-size: 11px;
-                color: #334155;
-            }
-        """)
         self.city_combo.currentTextChanged.connect(self.refresh_weather)
 
         self.weather_btn = QPushButton("Refresh")
         self.weather_btn.setFocusPolicy(Qt.NoFocus)
-        self.weather_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #ffffff;
-                border: 1px solid #cbd5e1;
-                border-radius: 4px;
-                padding: 4px 10px;
-                font-size: 11px;
-                color: #334155;
-            }
-            QPushButton:hover { background-color: #e2e8f0; }
-        """)
         self.weather_btn.clicked.connect(self.refresh_weather)
 
         self.weather_label = QLabel("Loading live weather...")
         self.weather_label.setFont(QFont("Segoe UI", 10))
-        self.weather_label.setStyleSheet("color: #475569;")
 
         weather_bar.addWidget(self.city_combo)
         weather_bar.addWidget(self.weather_btn)
@@ -135,14 +120,6 @@ class Stopwatch(QWidget):
         self.time_label = QLabel("00:00:00.00")
         self.time_label.setAlignment(Qt.AlignCenter)
         self.time_label.setFont(QFont(self.digital_font_family, 68, QFont.Bold))
-        self.time_label.setStyleSheet("""
-            QLabel {
-                background-color: #bde7ff;
-                color: #000000;
-                border-radius: 14px;
-                padding: 20px 10px;
-            }
-        """)
         main_layout.addWidget(self.time_label)
 
         # Main control buttons
@@ -154,25 +131,8 @@ class Stopwatch(QWidget):
         self.lap_btn = QPushButton("Lap")
         self.reset_btn = QPushButton("Reset")
 
-        btn_style = """
-            QPushButton {
-                background-color: #e3e5e8;
-                color: #111111;
-                border: 1px solid #c5c9ce;
-                border-radius: 6px;
-                padding: 14px 10px;
-                font-size: 22px;
-                font-weight: bold;
-                font-family: "Segoe UI";
-            }
-            QPushButton:hover { background-color: #d5d9de; }
-            QPushButton:pressed { background-color: #c2c7ce; }
-            QPushButton:disabled { background-color: #f1f5f9; color: #94a3b8; }
-        """
-
         self.main_buttons = [self.start_btn, self.stop_btn, self.lap_btn, self.reset_btn]
         for btn in self.main_buttons:
-            btn.setStyleSheet(btn_style)
             btn.setFocusPolicy(Qt.NoFocus)
             btn_layout.addWidget(btn)
 
@@ -186,22 +146,9 @@ class Stopwatch(QWidget):
         lap_header = QHBoxLayout()
         self.lap_title = QLabel("Lap / Split Times")
         self.lap_title.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        self.lap_title.setStyleSheet("color: #1e3a5f;")
 
         self.export_btn = QPushButton("Export Laps (.csv)")
         self.export_btn.setFocusPolicy(Qt.NoFocus)
-        self.export_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #ffffff;
-                border: 1px solid #cbd5e1;
-                border-radius: 4px;
-                padding: 4px 10px;
-                font-size: 11px;
-                color: #334155;
-            }
-            QPushButton:hover { background-color: #e2e8f0; }
-            QPushButton:disabled { color: #94a3b8; }
-        """)
         self.export_btn.clicked.connect(self.export_laps)
 
         lap_header.addWidget(self.lap_title)
@@ -212,21 +159,12 @@ class Stopwatch(QWidget):
         # Lap stats summary
         self.lap_stats_label = QLabel(calculate_lap_stats([]))
         self.lap_stats_label.setFont(QFont("Consolas", 10))
-        self.lap_stats_label.setStyleSheet("color: #475569;")
         main_layout.addWidget(self.lap_stats_label)
 
-        # Lap list + PixelClassroom side by side
+        # Lap list
         self.lap_list = QListWidget()
         self.lap_list.setFocusPolicy(Qt.NoFocus)
         self.lap_list.setFont(QFont("Consolas", 11))
-        self.lap_list.setStyleSheet("""
-            QListWidget {
-                background-color: #ffffff;
-                border: 1px solid #cbd5e1;
-                border-radius: 8px;
-                padding: 6px;
-            }
-        """)
         self.classroom = PixelClassroom()
         lap_content = QHBoxLayout()
         lap_content.setSpacing(10)
@@ -238,7 +176,6 @@ class Stopwatch(QWidget):
         self.hint_label = QLabel("Shortcuts: [Space] Start/Stop  |  [L] Lap  |  [R] Reset")
         self.hint_label.setAlignment(Qt.AlignCenter)
         self.hint_label.setFont(QFont("Segoe UI", 9))
-        self.hint_label.setStyleSheet("color: #64748b;")
         main_layout.addWidget(self.hint_label)
 
         self.setLayout(main_layout)
@@ -248,6 +185,26 @@ class Stopwatch(QWidget):
             return self.accumulated_ms + self.elapsed_timer.elapsed()
         return self.accumulated_ms
 
+    def apply_theme(self):
+        styles = get_theme_styles(self.is_dark)
+        self.setStyleSheet(styles["window"])
+        self.longest_label.setStyleSheet(styles["title"])
+        self.lap_title.setStyleSheet(styles["title"])
+        self.weather_label.setStyleSheet(styles["subtext"])
+        self.lap_stats_label.setStyleSheet(styles["subtext"])
+        self.hint_label.setStyleSheet(styles["subtext"])
+        self.time_label.setStyleSheet(styles["display"])
+        self.start_btn.setStyleSheet(styles["btn_start"])
+        self.stop_btn.setStyleSheet(styles["btn_stop"])
+        self.lap_btn.setStyleSheet(styles["btn_lap"])
+        self.reset_btn.setStyleSheet(styles["btn_reset"])
+        self.weather_btn.setStyleSheet(styles["small_btn"])
+        self.city_combo.setStyleSheet(styles["combo"])
+        self.export_btn.setStyleSheet(styles["small_btn"])
+        self.lap_list.setStyleSheet(styles["list"])
+        self.classroom.set_dark_mode(self.is_dark)
+        self.refresh_lap_colors()
+
     def update_button_states(self):
         running = self.timer.isActive()
         has_time = self.current_total_ms() > 0 or len(self.lap_records) > 0
@@ -256,6 +213,10 @@ class Stopwatch(QWidget):
         self.lap_btn.setEnabled(running)
         self.reset_btn.setEnabled(has_time)
         self.export_btn.setEnabled(len(self.lap_records) > 0)
+
+    def toggle_theme(self, state):
+        self.is_dark = (state == Qt.Checked)
+        self.apply_theme()
 
     def refresh_weather(self):
         if self.weather_worker and self.weather_worker.isRunning():
@@ -348,8 +309,29 @@ class Stopwatch(QWidget):
 
         splits = [r[2] for r in self.lap_records]
         self.lap_stats_label.setText(calculate_lap_stats(splits))
+        self.refresh_lap_colors()
         self.update_button_states()
         self.notify_beep(1175, 200)
+
+    def refresh_lap_colors(self):
+        if not self.lap_records:
+            return
+        styles = get_theme_styles(self.is_dark)
+        splits = [r[2] for r in self.lap_records]
+        best = min(splits)
+        worst = max(splits)
+        show_highlights = len(splits) >= 2 and best != worst
+
+        for idx, (_, _, split_ms) in enumerate(self.lap_records):
+            item = self.lap_list.item(idx)
+            if not item:
+                continue
+            if show_highlights and split_ms == best:
+                item.setForeground(QColor(styles["best_fg"]))
+            elif show_highlights and split_ms == worst:
+                item.setForeground(QColor(styles["worst_fg"]))
+            else:
+                item.setForeground(QColor(styles["normal_fg"]))
 
     def load_record(self):
         if os.path.exists(self.record_file):
