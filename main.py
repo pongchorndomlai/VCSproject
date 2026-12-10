@@ -3,13 +3,14 @@ import os
 import json
 import csv
 from PyQt5.QtWidgets import (
-    QApplication, QWidget, QLabel, QPushButton,
+    QApplication, QWidget, QLabel, QPushButton, QComboBox,
     QVBoxLayout, QHBoxLayout, QListWidget, QShortcut,
     QCheckBox, QFileDialog, QMessageBox
 )
 from PyQt5.QtCore import QTimer, QTime, Qt
 from PyQt5.QtGui import QFont, QFontDatabase, QKeySequence
 
+from weather import WeatherWorker, CITIES
 from lap_extras import play_beep, format_ms, calculate_lap_stats
 
 
@@ -24,12 +25,14 @@ class Stopwatch(QWidget):
         self.time = QTime(0, 0, 0, 0)
         self.last_lap_ms = 0
         self.lap_count = 0
-        self.lap_durations_ms = []
+        self.lap_records = []
+        self.weather_worker = None
 
         self.longest_ms, self.longest_str = self.load_record()
         self.digital_font_family = self.load_digital_font()
 
         self.init_ui()
+        self.refresh_weather()
         self.setup_shortcuts()
 
     def load_digital_font(self):
@@ -50,7 +53,7 @@ class Stopwatch(QWidget):
 
     def init_ui(self):
         self.setWindowTitle("Stopwatch")
-        self.setMinimumSize(620, 480)
+        self.setMinimumSize(640, 540)
         self.setStyleSheet("background-color: #f5f7fa;")
 
         main_layout = QVBoxLayout()
@@ -77,6 +80,48 @@ class Stopwatch(QWidget):
         top_bar.addWidget(self.sound_cb)
         top_bar.addWidget(self.always_on_top_cb)
         main_layout.addLayout(top_bar)
+
+        # Weather bar (Dom)
+        weather_bar = QHBoxLayout()
+        self.city_combo = QComboBox()
+        self.city_combo.addItems(list(CITIES.keys()))
+        self.city_combo.setFocusPolicy(Qt.NoFocus)
+        self.city_combo.setStyleSheet("""
+            QComboBox {
+                background-color: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 4px;
+                padding: 4px 10px;
+                font-size: 11px;
+                color: #334155;
+            }
+        """)
+        self.city_combo.currentTextChanged.connect(self.refresh_weather)
+
+        self.weather_btn = QPushButton("Refresh")
+        self.weather_btn.setFocusPolicy(Qt.NoFocus)
+        self.weather_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 4px;
+                padding: 4px 10px;
+                font-size: 11px;
+                color: #334155;
+            }
+            QPushButton:hover { background-color: #e2e8f0; }
+        """)
+        self.weather_btn.clicked.connect(self.refresh_weather)
+
+        self.weather_label = QLabel("Loading live weather...")
+        self.weather_label.setFont(QFont("Segoe UI", 10))
+        self.weather_label.setStyleSheet("color: #334155;")
+
+        weather_bar.addWidget(self.city_combo)
+        weather_bar.addWidget(self.weather_btn)
+        weather_bar.addWidget(self.weather_label)
+        weather_bar.addStretch()
+        main_layout.addLayout(weather_bar)
 
         self.time_label = QLabel("00:00:00.00")
         self.time_label.setAlignment(Qt.AlignCenter)
@@ -131,9 +176,9 @@ class Stopwatch(QWidget):
         main_layout.addLayout(btn_layout)
 
         lap_header = QHBoxLayout()
-        self.lap_title = QLabel("Lap / Split Times")
-        self.lap_title.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        self.lap_title.setStyleSheet("color: #334155;")
+        lap_title = QLabel("Lap / Split Times")
+        lap_title.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        lap_title.setStyleSheet("color: #334155;")
 
         self.export_btn = QPushButton("Export Laps (.csv)")
         self.export_btn.setFocusPolicy(Qt.NoFocus)
@@ -150,11 +195,12 @@ class Stopwatch(QWidget):
         """)
         self.export_btn.clicked.connect(self.export_laps)
 
-        lap_header.addWidget(self.lap_title)
+        lap_header.addWidget(lap_title)
         lap_header.addStretch()
         lap_header.addWidget(self.export_btn)
         main_layout.addLayout(lap_header)
 
+        # Lap stats summary (Boss)
         self.lap_stats_label = QLabel(calculate_lap_stats([]))
         self.lap_stats_label.setFont(QFont("Consolas", 10))
         self.lap_stats_label.setStyleSheet("color: #475569;")
@@ -173,13 +219,31 @@ class Stopwatch(QWidget):
         """)
         main_layout.addWidget(self.lap_list)
 
-        self.hint_label = QLabel("Shortcuts: [Space] Start/Stop  |  [L] Lap  |  [R] Reset")
-        self.hint_label.setAlignment(Qt.AlignCenter)
-        self.hint_label.setFont(QFont("Segoe UI", 9))
-        self.hint_label.setStyleSheet("color: #64748b;")
-        main_layout.addWidget(self.hint_label)
+        hint_label = QLabel("Shortcuts: [Space] Start/Stop  |  [L] Lap  |  [R] Reset")
+        hint_label.setAlignment(Qt.AlignCenter)
+        hint_label.setFont(QFont("Segoe UI", 9))
+        hint_label.setStyleSheet("color: #64748b;")
+        main_layout.addWidget(hint_label)
 
         self.setLayout(main_layout)
+
+    def refresh_weather(self):
+        if self.weather_worker and self.weather_worker.isRunning():
+            return
+        city = self.city_combo.currentText()
+        self.weather_btn.setEnabled(False)
+        self.weather_label.setText(f"Fetching {city} weather...")
+        self.weather_worker = WeatherWorker(city)
+        self.weather_worker.finished.connect(self.on_weather_ready)
+        self.weather_worker.start()
+
+    def on_weather_ready(self, text: str):
+        self.weather_label.setText(text)
+        self.weather_btn.setEnabled(True)
+
+    def notify_beep(self, freq=1000, duration=200):
+        if self.sound_cb.isChecked():
+            play_beep(freq, duration)
 
     def setup_shortcuts(self):
         self.space_shortcut = QShortcut(QKeySequence(Qt.Key_Space), self)
@@ -205,10 +269,6 @@ class Stopwatch(QWidget):
             + qtime.msec()
         )
 
-    def notify_beep(self, freq=1000, duration=200):
-        if self.sound_cb.isChecked():
-            play_beep(freq, duration)
-
     def start_timer(self):
         if not self.timer.isActive():
             self.timer.start(10)
@@ -226,7 +286,7 @@ class Stopwatch(QWidget):
         self.time = QTime(0, 0, 0, 0)
         self.last_lap_ms = 0
         self.lap_count = 0
-        self.lap_durations_ms.clear()
+        self.lap_records.clear()
         self.time_label.setText("00:00:00.00")
         self.lap_list.clear()
         self.lap_stats_label.setText(calculate_lap_stats([]))
@@ -250,13 +310,15 @@ class Stopwatch(QWidget):
         self.lap_count += 1
         split_ms = current_ms - self.last_lap_ms
         self.last_lap_ms = current_ms
-        self.lap_durations_ms.append(split_ms)
+        self.lap_records.append((self.lap_count, current_ms, split_ms))
 
         total_str = self.format_qtime(self.time)
         split_str = format_ms(split_ms)
         self.lap_list.addItem(f"Lap {self.lap_count:02d}  |  Total: {total_str}  |  +{split_str}")
         self.lap_list.scrollToBottom()
-        self.lap_stats_label.setText(calculate_lap_stats(self.lap_durations_ms))
+
+        splits = [r[2] for r in self.lap_records]
+        self.lap_stats_label.setText(calculate_lap_stats(splits))
         self.notify_beep(1175, 200)
 
     def load_record(self):
@@ -283,15 +345,15 @@ class Stopwatch(QWidget):
                         indent=2
                     )
             except OSError as e:
-                QMessageBox.warning(self, "Save Error", f"ไม่สามารถบันทึกสถิติได้: {e}")
+                QMessageBox.warning(self, "Save Error", f"Cannot save record: {e}")
 
     def toggle_always_on_top(self, state):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, state == Qt.Checked)
         self.show()
 
     def export_laps(self):
-        if self.lap_list.count() == 0:
-            QMessageBox.information(self, "Export Laps", "ยังไม่มีรายการ Lap ให้บันทึกครับ")
+        if not self.lap_records:
+            QMessageBox.information(self, "Export Laps", "No lap records to export.")
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Laps", "stopwatch_laps.csv", "CSV Files (*.csv)"
@@ -299,10 +361,10 @@ class Stopwatch(QWidget):
         if path:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
-                writer.writerow(["Record"])
-                for i in range(self.lap_list.count()):
-                    writer.writerow([self.lap_list.item(i).text()])
-            QMessageBox.information(self, "Export Laps", "บันทึกรายการ Lap เรียบร้อยแล้วครับ")
+                writer.writerow(["Lap", "Total Time", "Split Time"])
+                for lap_num, total_ms, split_ms in self.lap_records:
+                    writer.writerow([lap_num, format_ms(total_ms), format_ms(split_ms)])
+            QMessageBox.information(self, "Export Laps", "Exported laps successfully.")
 
 
 if __name__ == "__main__":
@@ -310,4 +372,3 @@ if __name__ == "__main__":
     window = Stopwatch()
     window.show()
     sys.exit(app.exec_())
-    
