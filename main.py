@@ -10,6 +10,8 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import QTimer, QTime, Qt
 from PyQt5.QtGui import QFont, QFontDatabase, QKeySequence
 
+from lap_extras import play_beep, format_ms, calculate_lap_stats
+
 
 class Stopwatch(QWidget):
     def __init__(self):
@@ -22,6 +24,7 @@ class Stopwatch(QWidget):
         self.time = QTime(0, 0, 0, 0)
         self.last_lap_ms = 0
         self.lap_count = 0
+        self.lap_durations_ms = []
 
         self.longest_ms, self.longest_str = self.load_record()
         self.digital_font_family = self.load_digital_font()
@@ -59,6 +62,11 @@ class Stopwatch(QWidget):
         self.longest_label.setFont(QFont("Segoe UI", 11, QFont.Bold))
         self.longest_label.setStyleSheet("color: #1e3a5f;")
 
+        self.sound_cb = QCheckBox("Sound")
+        self.sound_cb.setChecked(True)
+        self.sound_cb.setFont(QFont("Segoe UI", 10))
+        self.sound_cb.setFocusPolicy(Qt.NoFocus)
+
         self.always_on_top_cb = QCheckBox("Always on Top")
         self.always_on_top_cb.setFont(QFont("Segoe UI", 10))
         self.always_on_top_cb.setFocusPolicy(Qt.NoFocus)
@@ -66,6 +74,7 @@ class Stopwatch(QWidget):
 
         top_bar.addWidget(self.longest_label)
         top_bar.addStretch()
+        top_bar.addWidget(self.sound_cb)
         top_bar.addWidget(self.always_on_top_cb)
         main_layout.addLayout(top_bar)
 
@@ -122,9 +131,9 @@ class Stopwatch(QWidget):
         main_layout.addLayout(btn_layout)
 
         lap_header = QHBoxLayout()
-        lap_title = QLabel("Lap / Split Times")
-        lap_title.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        lap_title.setStyleSheet("color: #334155;")
+        self.lap_title = QLabel("Lap / Split Times")
+        self.lap_title.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        self.lap_title.setStyleSheet("color: #334155;")
 
         self.export_btn = QPushButton("Export Laps (.csv)")
         self.export_btn.setFocusPolicy(Qt.NoFocus)
@@ -141,10 +150,15 @@ class Stopwatch(QWidget):
         """)
         self.export_btn.clicked.connect(self.export_laps)
 
-        lap_header.addWidget(lap_title)
+        lap_header.addWidget(self.lap_title)
         lap_header.addStretch()
         lap_header.addWidget(self.export_btn)
         main_layout.addLayout(lap_header)
+
+        self.lap_stats_label = QLabel(calculate_lap_stats([]))
+        self.lap_stats_label.setFont(QFont("Consolas", 10))
+        self.lap_stats_label.setStyleSheet("color: #475569;")
+        main_layout.addWidget(self.lap_stats_label)
 
         self.lap_list = QListWidget()
         self.lap_list.setFocusPolicy(Qt.NoFocus)
@@ -159,11 +173,11 @@ class Stopwatch(QWidget):
         """)
         main_layout.addWidget(self.lap_list)
 
-        hint_label = QLabel("Shortcuts: [Space] Start/Stop  |  [L] Lap  |  [R] Reset")
-        hint_label.setAlignment(Qt.AlignCenter)
-        hint_label.setFont(QFont("Segoe UI", 9))
-        hint_label.setStyleSheet("color: #64748b;")
-        main_layout.addWidget(hint_label)
+        self.hint_label = QLabel("Shortcuts: [Space] Start/Stop  |  [L] Lap  |  [R] Reset")
+        self.hint_label.setAlignment(Qt.AlignCenter)
+        self.hint_label.setFont(QFont("Segoe UI", 9))
+        self.hint_label.setStyleSheet("color: #64748b;")
+        main_layout.addWidget(self.hint_label)
 
         self.setLayout(main_layout)
 
@@ -183,13 +197,6 @@ class Stopwatch(QWidget):
             f"{qtime.second():02d}.{qtime.msec() // 10:02d}"
         )
 
-    def format_ms(self, total_ms: int) -> str:
-        hours = total_ms // 3600000
-        minutes = (total_ms % 3600000) // 60000
-        seconds = (total_ms % 60000) // 1000
-        centis = (total_ms % 1000) // 10
-        return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{centis:02d}"
-
     def time_to_ms(self, qtime: QTime) -> int:
         return (
             qtime.hour() * 3600000
@@ -198,13 +205,19 @@ class Stopwatch(QWidget):
             + qtime.msec()
         )
 
+    def notify_beep(self, freq=1000, duration=200):
+        if self.sound_cb.isChecked():
+            play_beep(freq, duration)
+
     def start_timer(self):
         if not self.timer.isActive():
             self.timer.start(10)
+            self.notify_beep(1000, 450)
 
     def stop_timer(self):
         if self.timer.isActive():
             self.timer.stop()
+            self.notify_beep(784, 450)
         self.check_and_save_record()
 
     def reset_timer(self):
@@ -213,8 +226,11 @@ class Stopwatch(QWidget):
         self.time = QTime(0, 0, 0, 0)
         self.last_lap_ms = 0
         self.lap_count = 0
+        self.lap_durations_ms.clear()
         self.time_label.setText("00:00:00.00")
         self.lap_list.clear()
+        self.lap_stats_label.setText(calculate_lap_stats([]))
+        self.notify_beep(525, 180)
 
     def toggle_start_stop(self):
         if self.timer.isActive():
@@ -234,11 +250,14 @@ class Stopwatch(QWidget):
         self.lap_count += 1
         split_ms = current_ms - self.last_lap_ms
         self.last_lap_ms = current_ms
+        self.lap_durations_ms.append(split_ms)
 
         total_str = self.format_qtime(self.time)
-        split_str = self.format_ms(split_ms)
+        split_str = format_ms(split_ms)
         self.lap_list.addItem(f"Lap {self.lap_count:02d}  |  Total: {total_str}  |  +{split_str}")
         self.lap_list.scrollToBottom()
+        self.lap_stats_label.setText(calculate_lap_stats(self.lap_durations_ms))
+        self.notify_beep(1175, 200)
 
     def load_record(self):
         if os.path.exists(self.record_file):
@@ -291,3 +310,4 @@ if __name__ == "__main__":
     window = Stopwatch()
     window.show()
     sys.exit(app.exec_())
+    
